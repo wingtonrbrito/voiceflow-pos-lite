@@ -1,0 +1,109 @@
+version: '3.8'
+
+services:
+  # ===== Core Application Services =====
+
+  voiceflow-pos:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: voiceflow-pos
+    ports:
+      - "8501:8501"  # Streamlit UI
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./voiceflow_pos.db:/app/voiceflow_pos.db
+      - ./chroma_db:/app/chroma_db
+      - ./logs:/app/logs
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - voiceflow-network
+
+  # FastAPI Backend
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: voiceflow-api
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"  # FastAPI
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./voiceflow_pos.db:/app/voiceflow_pos.db
+      - ./chroma_db:/app/chroma_db
+      - ./logs:/app/logs
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - voiceflow-network
+
+  # ===== CORE OVERLAPPING STACK =====
+
+  # Redis - Caching & Session Management (ALL 4 PROJECTS)
+  redis:
+    image: redis:7-alpine
+    container_name: voiceflow-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+    networks:
+      - voiceflow-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Optional: Separate ChromaDB service (ChromaDB can also run embedded)
+  # chromadb:
+  #   image: chromadb/chroma:latest
+  #   container_name: voiceflow-chromadb
+  #   ports:
+  #     - "8001:8000"
+  #   volumes:
+  #     - chroma_data:/chroma/chroma
+  #   environment:
+  #     - IS_PERSISTENT=TRUE
+  #     - ANONYMIZED_TELEMETRY=FALSE
+  #   networks:
+  #     - voiceflow-network
+
+  # Optional: PostgreSQL for production transactions
+  # postgres:
+  #   image: postgres:15-alpine
+  #   container_name: voiceflow-db
+  #   environment:
+  #     POSTGRES_USER: voiceflow
+  #     POSTGRES_PASSWORD: voiceflow123
+  #     POSTGRES_DB: voiceflow_pos
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   ports:
+  #     - "5432:5432"
+  #   networks:
+  #     - voiceflow-network
+
+networks:
+  voiceflow-network:
+    driver: bridge
+
+volumes:
+  redis_data:
+  chroma_data:
+  postgres_data:
